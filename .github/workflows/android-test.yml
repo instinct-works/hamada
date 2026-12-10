@@ -30,6 +30,12 @@ jobs:
             size: 1080x2400
             density: 420
             audio: ""
+          # mic permission revoked before launch: the "cannot hear anything" fallback
+          - name: nomic-320x640
+            size: 320x640
+            density: 160
+            audio: ""
+            revoke: "1"
     steps:
       - name: Fetch the release APK
         env:
@@ -67,6 +73,7 @@ jobs:
             APK=$(ls apk/*.apk | head -1); echo "installing $APK"; adb install -r "$APK";
             adb shell pm grant com.instinct.tayyar android.permission.RECORD_AUDIO || true;
             adb shell pm grant com.instinct.tayyar android.permission.CAMERA || true;
+            if [ "${{ matrix.revoke }}" = "1" ]; then adb shell pm revoke com.instinct.tayyar android.permission.RECORD_AUDIO || true; fi;
             adb logcat -c; adb shell am start -W -n com.instinct.tayyar/.MainActivity | tee launch.txt;
             sleep 25; PID=$(adb shell pidof com.instinct.tayyar | tr -d '\r'); echo "PID=$PID" | tee pid.txt;
             adb exec-out screencap -p > screenshot.png || true;
@@ -81,7 +88,7 @@ jobs:
             if grep -qiE 'Error:|Error type|does not exist|Permission Denial' launch.txt; then echo "FAIL: launch reported an error"; exit 1; fi;
             if [ -z "$PID" ]; then echo "FAIL: process not alive after 25s"; exit 1; fi;
             echo "OK: menu alive, pid $PID";
-            SIZE=$(adb shell wm size | tr -d '\r' | awk '{print $3}'); W=${SIZE%x*}; H=${SIZE#*x};
+            SIZE=$(adb shell wm size | tr -d '\r' | awk '{print $3}' | tail -1); W=${SIZE%x*}; H=${SIZE#*x};
             echo "screen $W x $H"; echo "tapping play at $((W/2)),$((H*683/1000))";
             adb shell input tap $((W/2)) $((H*683/1000)) || true;
             sleep 20;
@@ -95,6 +102,7 @@ jobs:
             echo "===== audio tags after play ====="; tail -n 80 logcat-tags2.txt || true;
             echo "===== audio_flinger2 record/input ====="; grep -inE 'record|input|source' audio_flinger2.txt | head -n 40 || true;
             echo "===== app tags after play ====="; awk '{print $6}' logcat-app2.txt | sort | uniq -c | sort -rn | head -n 20 || true;
+            echo "===== record clients ====="; grep -inE 'record|recording|tayyar' dumpsys-audio2.txt | head -n 40 || true;
             echo "===== app audio lines ====="; grep -inE 'mic|record|audio|source|restart|gate|silence|fallback|voice|sound' logcat-app2.txt | tail -n 80 || true;
             if [ -z "$PID2" ]; then echo "FAIL: process gone after tapping play"; exit 1; fi;
             echo "OK: play alive, pid $PID2"

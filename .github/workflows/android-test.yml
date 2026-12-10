@@ -47,19 +47,42 @@ jobs:
             adb shell pm grant com.instinct.tayyar android.permission.RECORD_AUDIO || true;
             adb shell pm grant com.instinct.tayyar android.permission.CAMERA || true;
             adb logcat -c; adb shell am start -W -n com.instinct.tayyar/.MainActivity | tee launch.txt;
-            sleep 15; PID=$(adb shell pidof com.instinct.tayyar | tr -d '\r'); echo "PID=$PID" | tee pid.txt;
+            sleep 25; PID=$(adb shell pidof com.instinct.tayyar | tr -d '\r'); echo "PID=$PID" | tee pid.txt;
             adb exec-out screencap -p > screenshot.png || true;
             adb logcat -d > logcat-all.txt || true;
             if [ -n "$PID" ]; then adb logcat -d --pid="$PID" > logcat-app.txt || true; fi;
             adb logcat -d -s AudioRecord AudioFlinger chromium WebView > logcat-tags.txt || true;
             adb shell dumpsys media.audio_flinger > audio_flinger.txt 2>&1 || true;
+            adb shell dumpsys audio > dumpsys-audio.txt 2>&1 || true;
+            adb shell dumpsys media.audio_policy > audio_policy.txt 2>&1 || true;
             echo "===== launch ====="; cat launch.txt; echo "===== pid ====="; cat pid.txt;
             echo "===== last 200 logcat ====="; tail -n 200 logcat-all.txt || true;
             echo "===== audio_flinger (first 120) ====="; head -n 120 audio_flinger.txt || true;
             echo "===== checks =====";
             if grep -qiE 'Error:|Error type|does not exist|Permission Denial' launch.txt; then echo "FAIL: launch reported an error"; exit 1; fi;
-            if [ -z "$PID" ]; then echo "FAIL: process not alive after 15s"; exit 1; fi;
+            if [ -z "$PID" ]; then echo "FAIL: process not alive after 25s"; exit 1; fi;
             echo "OK: app alive, pid $PID"
+
+      # Print the captured screen as base64 so it can be read from the job log
+      # without downloading the artifact.
+      - name: Print screenshot into the log
+        if: always()
+        run: |
+          ls -l screenshot.png || true
+          if [ -f screenshot.png ]; then
+            echo "===== screenshot base64 begin ====="
+            base64 -w0 screenshot.png | fold -w 400
+            echo
+            echo "===== screenshot base64 end ====="
+          fi
+
+      - name: Print audio and app log slices
+        if: always()
+        run: |
+          for f in logcat-tags.txt dumpsys-audio.txt audio_policy.txt logcat-app.txt; do
+            echo "===== $f (tail) ====="
+            if [ -f "$f" ]; then tail -n 60 "$f"; else echo "missing"; fi
+          done
 
       - name: Upload artifacts
         if: always()
@@ -72,6 +95,8 @@ jobs:
             logcat-app.txt
             logcat-tags.txt
             audio_flinger.txt
+            audio_policy.txt
+            dumpsys-audio.txt
             launch.txt
             pid.txt
           if-no-files-found: warn

@@ -15,19 +15,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # short screen, no audio device at all: the "no mic found" fallback path
+          # short screen, emulator audio disabled
           - name: noaudio-320x640
             size: 320x640
             density: 160
             audio: -no-audio
-          # short screen with the emulator's audio enabled: does AudioRecord open?
+          # short screen with audio enabled
           - name: audio-320x640
             size: 320x640
             density: 160
             audio: ""
-          # tall screen with audio enabled: normal layout and mic
-          - name: audio-1080x2400
-            size: 1080x2400
+          # tall screen with audio enabled (emulator clamps height to 1920)
+          - name: audio-1080x1920
+            size: 1080x1920
             density: 420
             audio: ""
           # mic permission revoked before launch: the "cannot hear anything" fallback
@@ -70,6 +70,11 @@ jobs:
           script: >-
             set -e; adb devices; adb shell wm size ${{ matrix.size }}; adb shell wm density ${{ matrix.density }};
             sleep 2; adb shell wm size;
+            tapnode() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml > ui.xml 2>/dev/null || true;
+            NL=$(grep -m1 "$1" ui.xml 2>/dev/null || true); echo "ui[$1]: $(echo "$NL" | head -c 300)";
+            B=$(echo "$NL" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1 | tr -dc '0-9,[]');
+            if [ -n "$B" ]; then set -- $(echo "$B" | tr '[],' '  '); TX=$(( ($1+$3)/2 )); TY=$(( ($2+$4)/2 ));
+            echo "tap node at $TX,$TY"; adb shell input tap $TX $TY; return 0; fi; return 1; };
             APK=$(ls apk/*.apk | head -1); echo "installing $APK"; adb install -r "$APK";
             adb shell pm grant com.instinct.tayyar android.permission.RECORD_AUDIO || true;
             adb shell pm grant com.instinct.tayyar android.permission.CAMERA || true;
@@ -86,11 +91,10 @@ jobs:
             echo "===== launch ====="; cat launch.txt; echo "===== pid ====="; cat pid.txt;
             echo "===== checks =====";
             if grep -qiE 'Error:|Error type|does not exist|Permission Denial' launch.txt; then echo "FAIL: launch reported an error"; exit 1; fi;
-            if [ -z "$PID" ]; then echo "FAIL: process not alive after 25s"; exit 1; fi;
+            if [ -z "$PID" ]; then echo "FAIL: process not alive after 25s"; echo "===== crash buffer ====="; adb logcat -d -b crash | tail -n 60 || true; echo "===== last logcat ====="; adb logcat -d | tail -n 80 || true; exit 1; fi;
             echo "OK: menu alive, pid $PID";
-            SIZE=$(adb shell wm size | tr -d '\r' | awk '{print $3}' | tail -1); W=${SIZE%x*}; H=${SIZE#*x};
-            echo "screen $W x $H"; echo "tapping play at $((W/2)),$((H*683/1000))";
-            adb shell input tap $((W/2)) $((H*683/1000)) || true;
+            SIZE=$(adb shell wm size | tr -d '\r' | awk '{print $3}' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}; echo "screen $W x $H";
+            tapnode 'يلا نلعب' || { echo "no play node, fallback tap"; adb shell input tap $((W/2)) $((H*630/1000)) || true; };
             sleep 20;
             PID2=$(adb shell pidof com.instinct.tayyar | tr -d '\r'); echo "PID2=$PID2" | tee pid2.txt;
             adb exec-out screencap -p > screenshot2.png || true;
@@ -99,20 +103,33 @@ jobs:
             adb logcat -d -s AudioRecord AudioFlinger AudioPolicyManager > logcat-tags2.txt || true;
             adb shell dumpsys media.audio_flinger > audio_flinger2.txt 2>&1 || true;
             adb shell dumpsys audio > dumpsys-audio2.txt 2>&1 || true;
+            echo "===== visible labels after play ====="; grep -oE 'text="[^"]{1,24}"' ui.xml 2>/dev/null | head -n 25 || true;
             echo "===== audio tags after play ====="; tail -n 80 logcat-tags2.txt || true;
             echo "===== audio_flinger2 record/input ====="; grep -inE 'record|input|source' audio_flinger2.txt | head -n 40 || true;
-            echo "===== app tags after play ====="; awk '{print $6}' logcat-app2.txt | sort | uniq -c | sort -rn | head -n 20 || true;
             echo "===== record clients ====="; grep -inE 'record|recording|tayyar' dumpsys-audio2.txt | head -n 40 || true;
+            echo "===== app tags after play ====="; awk '{print $6}' logcat-app2.txt | sort | uniq -c | sort -rn | head -n 20 || true;
             echo "===== app audio lines ====="; grep -inE 'mic|record|audio|source|restart|gate|silence|fallback|voice|sound' logcat-app2.txt | tail -n 80 || true;
-            if [ -z "$PID2" ]; then echo "FAIL: process gone after tapping play"; exit 1; fi;
-            echo "OK: play alive, pid $PID2"
+            if [ -z "$PID2" ]; then echo "FAIL: process gone after tapping play"; echo "===== crash buffer ====="; adb logcat -d -b crash | tail -n 60 || true; exit 1; fi;
+            echo "OK: play alive, pid $PID2";
+            echo "===== advancing past the play screen =====";
+            tapnode 'تاني' || tapnode 'يلا نلعب' || { echo "no advance node, tapping centre"; adb shell input tap $((W/2)) $((H*55/100)) || true; };
+            sleep 15;
+            PID3=$(adb shell pidof com.instinct.tayyar | tr -d '\r'); echo "PID3=$PID3" | tee pid3.txt;
+            adb exec-out screencap -p > screenshot3.png || true;
+            adb logcat -d > logcat-all3.txt || true;
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml > ui3.xml 2>/dev/null || true;
+            echo "===== visible labels on the later screen ====="; grep -oE 'text="[^"]{1,24}"' ui3.xml 2>/dev/null | head -n 25 || true;
+            adb logcat -d -s AudioRecord AudioFlinger AudioPolicyManager > logcat-tags3.txt || true;
+            echo "===== audio tags on the later screen ====="; tail -n 60 logcat-tags3.txt || true;
+            if [ -z "$PID3" ]; then echo "FAIL: process gone on the later screen"; echo "===== crash buffer ====="; adb logcat -d -b crash | tail -n 60 || true; exit 1; fi;
+            echo "OK: later screen alive, pid $PID3"
 
       # Print the captured screens as base64 so they can be read from the job log
       # without downloading the artifact.
       - name: Print screenshots into the log
         if: always()
         run: |
-          for f in screenshot.png screenshot2.png; do
+          for f in screenshot.png screenshot2.png screenshot3.png; do
             ls -l "$f" || true
             if [ -f "$f" ]; then
               echo "===== ${{ matrix.name }} $f base64 begin ====="
@@ -152,4 +169,17 @@ jobs:
             audio_flinger2.txt
             dumpsys-audio2.txt
             pid2.txt
+          if-no-files-found: warn
+
+      - name: Upload later frame
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hamada-later-${{ matrix.name }}
+          path: |
+            screenshot3.png
+            logcat-all3.txt
+            logcat-tags3.txt
+            ui3.xml
+            pid3.txt
           if-no-files-found: warn

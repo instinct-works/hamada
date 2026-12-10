@@ -87,7 +87,7 @@ jobs:
             adb logcat -d -s AudioRecord AudioFlinger AudioPolicyManager > logcat-tags.txt || true;
             adb shell dumpsys media.audio_flinger > audio_flinger.txt 2>&1 || true;
             adb shell dumpsys audio > dumpsys-audio.txt 2>&1 || true;
-            adb shell dumpsys media.audio_policy > audio_policy.txt 2>&1 || true;
+            adb shell dumpsys media.audio_policy > audio_policy.txt 2>&1 || true; echo "===== audio_policy inputs ====="; grep -inE 'input|maxOpenCount|curOpenCount|profile' audio_policy.txt | head -n 120 || true; echo "===== flinger input/record threads ====="; grep -n -iE -A12 'Input thread|Record thread' audio_flinger.txt | head -n 140 || true;
             echo "===== launch ====="; cat launch.txt; echo "===== pid ====="; cat pid.txt;
             echo "===== checks =====";
             if grep -qiE 'Error:|Error type|does not exist|Permission Denial' launch.txt; then echo "FAIL: launch reported an error"; exit 1; fi;
@@ -101,12 +101,12 @@ jobs:
             adb logcat -d > logcat-all2.txt || true;
             if [ -n "$PID2" ]; then adb logcat -d --pid="$PID2" > logcat-app2.txt || true; fi;
             adb logcat -d -s AudioRecord AudioFlinger AudioPolicyManager > logcat-tags2.txt || true;
-            adb shell dumpsys media.audio_flinger > audio_flinger2.txt 2>&1 || true;
+            adb shell dumpsys media.audio_flinger > audio_flinger2.txt 2>&1 || true; adb shell dumpsys media.audio_policy > audio_policy2.txt 2>&1 || true;
             adb shell dumpsys audio > dumpsys-audio2.txt 2>&1 || true;
             echo "===== visible labels after play ====="; grep -oE 'text="[^"]{1,24}"' ui.xml 2>/dev/null | head -n 25 || true;
             echo "===== audio tags after play ====="; tail -n 80 logcat-tags2.txt || true;
             echo "===== audio_flinger2 record/input ====="; grep -inE 'record|input|source' audio_flinger2.txt | head -n 40 || true;
-            echo "===== record clients ====="; grep -inE 'record|recording|tayyar' dumpsys-audio2.txt | head -n 40 || true;
+            echo "===== audio_policy2 inputs ====="; grep -inE 'input|maxOpenCount|curOpenCount|profile' audio_policy2.txt | head -n 120 || true; echo "===== flinger2 input/record threads ====="; grep -n -iE -A12 'Input thread|Record thread' audio_flinger2.txt | head -n 140 || true; echo "===== record clients ====="; grep -inE 'record|recording|tayyar' dumpsys-audio2.txt | head -n 40 || true;
             echo "===== app tags after play ====="; awk '{print $6}' logcat-app2.txt | sort | uniq -c | sort -rn | head -n 20 || true;
             echo "===== app audio lines ====="; grep -inE 'mic|record|audio|source|restart|gate|silence|fallback|voice|sound' logcat-app2.txt | tail -n 80 || true;
             if [ -z "$PID2" ]; then echo "FAIL: process gone after tapping play"; echo "===== crash buffer ====="; adb logcat -d -b crash | tail -n 60 || true; exit 1; fi;
@@ -167,6 +167,7 @@ jobs:
             logcat-app2.txt
             logcat-tags2.txt
             audio_flinger2.txt
+            audio_policy2.txt
             dumpsys-audio2.txt
             pid2.txt
           if-no-files-found: warn

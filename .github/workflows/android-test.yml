@@ -88,7 +88,7 @@ jobs:
             adb shell dumpsys media.audio_flinger > audio_flinger.txt 2>&1 || true;
             adb shell dumpsys audio > dumpsys-audio.txt 2>&1 || true;
             adb shell dumpsys media.audio_policy > audio_policy.txt 2>&1 || true; echo "===== audio_policy inputs ====="; grep -inE 'input|maxOpenCount|curOpenCount|profile' audio_policy.txt | head -n 120 || true; echo "===== flinger input/record threads ====="; grep -n -iE -A12 'Input thread|Record thread' audio_flinger.txt | head -n 140 || true;
-            echo "===== launch ====="; cat launch.txt; echo "===== pid ====="; cat pid.txt;
+            echo "===== menu record sessions (dumpsys audio) ====="; grep -inE 'rec (start|stop|update)|RecordActivityMonitor|recording activity' dumpsys-audio.txt | head -n 40 || true; echo "===== menu AudioRecord lines ====="; grep -iE 'AudioRecord|restoreRecord' logcat-tags.txt | head -n 40 || true; echo "===== permission state ====="; adb shell dumpsys package com.instinct.tayyar | grep -iE 'RECORD_AUDIO|CAMERA|POST_NOTIFICATIONS' | head -n 20 || true; echo "===== top window at menu ====="; adb shell dumpsys window | grep -iE 'mCurrentFocus|mFocusedApp' | head -n 5 || true; echo "===== launch ====="; cat launch.txt; echo "===== pid ====="; cat pid.txt;
             echo "===== checks =====";
             if grep -qiE 'Error:|Error type|does not exist|Permission Denial' launch.txt; then echo "FAIL: launch reported an error"; exit 1; fi;
             if [ -z "$PID" ]; then echo "FAIL: process not alive after 25s"; echo "===== crash buffer ====="; adb logcat -d -b crash | tail -n 60 || true; echo "===== last logcat ====="; adb logcat -d | tail -n 80 || true; exit 1; fi;

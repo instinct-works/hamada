@@ -61,27 +61,41 @@ jobs:
             echo "===== checks =====";
             if grep -qiE 'Error:|Error type|does not exist|Permission Denial' launch.txt; then echo "FAIL: launch reported an error"; exit 1; fi;
             if [ -z "$PID" ]; then echo "FAIL: process not alive after 25s"; exit 1; fi;
-            echo "OK: app alive, pid $PID"
+            echo "OK: app alive, pid $PID";
+            SIZE=$(adb shell wm size | tr -d '\r' | awk '{print $3}'); W=${SIZE%x*}; H=${SIZE#*x};
+            echo "screen $W x $H"; echo "tapping play at $((W/2)),$((H*683/1000))";
+            adb shell input tap $((W/2)) $((H*683/1000)) || true;
+            sleep 20;
+            PID2=$(adb shell pidof com.instinct.tayyar | tr -d '\r'); echo "PID2=$PID2" | tee pid2.txt;
+            adb exec-out screencap -p > screenshot2.png || true;
+            adb logcat -d > logcat-all2.txt || true;
+            adb logcat -d -s AudioRecord AudioFlinger > logcat-tags2.txt || true;
+            echo "===== after play: audio tags ====="; tail -n 80 logcat-tags2.txt || true;
+            echo "===== after play: app log tail ====="; tail -n 150 logcat-all2.txt || true;
+            if [ -z "$PID2" ]; then echo "FAIL: process gone after tapping play"; exit 1; fi;
+            echo "OK: still alive after play, pid $PID2"
 
-      # Print the captured screen as base64 so it can be read from the job log
+      # Print the captured screens as base64 so they can be read from the job log
       # without downloading the artifact.
-      - name: Print screenshot into the log
+      - name: Print screenshots into the log
         if: always()
         run: |
-          ls -l screenshot.png || true
-          if [ -f screenshot.png ]; then
-            echo "===== screenshot base64 begin ====="
-            base64 -w0 screenshot.png | fold -w 400
-            echo
-            echo "===== screenshot base64 end ====="
-          fi
+          for f in screenshot.png screenshot2.png; do
+            ls -l "$f" || true
+            if [ -f "$f" ]; then
+              echo "===== $f base64 begin ====="
+              base64 -w0 "$f" | fold -w 400
+              echo
+              echo "===== $f base64 end ====="
+            fi
+          done
 
       - name: Print audio and app log slices
         if: always()
         run: |
-          for f in logcat-tags.txt dumpsys-audio.txt audio_policy.txt logcat-app.txt; do
+          for f in logcat-tags2.txt dumpsys-audio.txt audio_policy.txt; do
             echo "===== $f (tail) ====="
-            if [ -f "$f" ]; then tail -n 60 "$f"; else echo "missing"; fi
+            if [ -f "$f" ]; then tail -n 80 "$f"; else echo "missing"; fi
           done
 
       - name: Upload artifacts
@@ -91,12 +105,16 @@ jobs:
           name: hamada-smoke
           path: |
             screenshot.png
+            screenshot2.png
             logcat-all.txt
+            logcat-all2.txt
             logcat-app.txt
             logcat-tags.txt
+            logcat-tags2.txt
             audio_flinger.txt
             audio_policy.txt
             dumpsys-audio.txt
             launch.txt
             pid.txt
+            pid2.txt
           if-no-files-found: warn

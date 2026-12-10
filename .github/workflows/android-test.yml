@@ -11,6 +11,25 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # short screen, no audio device at all: the "no mic found" fallback path
+          - name: noaudio-320x640
+            size: 320x640
+            density: 160
+            audio: -no-audio
+          # short screen with the emulator's audio enabled: does AudioRecord open?
+          - name: audio-320x640
+            size: 320x640
+            density: 160
+            audio: ""
+          # tall screen with audio enabled: normal layout and mic
+          - name: audio-1080x2400
+            size: 1080x2400
+            density: 420
+            audio: ""
     steps:
       - name: Fetch the release APK
         env:
@@ -41,9 +60,11 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-snapshot -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -no-boot-anim ${{ matrix.audio }}
           script: >-
-            set -e; adb devices; APK=$(ls apk/*.apk | head -1); echo "installing $APK"; adb install -r "$APK";
+            set -e; adb devices; adb shell wm size ${{ matrix.size }}; adb shell wm density ${{ matrix.density }};
+            sleep 2; adb shell wm size;
+            APK=$(ls apk/*.apk | head -1); echo "installing $APK"; adb install -r "$APK";
             adb shell pm grant com.instinct.tayyar android.permission.RECORD_AUDIO || true;
             adb shell pm grant com.instinct.tayyar android.permission.CAMERA || true;
             adb logcat -c; adb shell am start -W -n com.instinct.tayyar/.MainActivity | tee launch.txt;
@@ -51,17 +72,15 @@ jobs:
             adb exec-out screencap -p > screenshot.png || true;
             adb logcat -d > logcat-all.txt || true;
             if [ -n "$PID" ]; then adb logcat -d --pid="$PID" > logcat-app.txt || true; fi;
-            adb logcat -d -s AudioRecord AudioFlinger chromium WebView > logcat-tags.txt || true;
+            adb logcat -d -s AudioRecord AudioFlinger AudioPolicyManager > logcat-tags.txt || true;
             adb shell dumpsys media.audio_flinger > audio_flinger.txt 2>&1 || true;
             adb shell dumpsys audio > dumpsys-audio.txt 2>&1 || true;
             adb shell dumpsys media.audio_policy > audio_policy.txt 2>&1 || true;
             echo "===== launch ====="; cat launch.txt; echo "===== pid ====="; cat pid.txt;
-            echo "===== last 200 logcat ====="; tail -n 200 logcat-all.txt || true;
-            echo "===== audio_flinger (first 120) ====="; head -n 120 audio_flinger.txt || true;
             echo "===== checks =====";
             if grep -qiE 'Error:|Error type|does not exist|Permission Denial' launch.txt; then echo "FAIL: launch reported an error"; exit 1; fi;
             if [ -z "$PID" ]; then echo "FAIL: process not alive after 25s"; exit 1; fi;
-            echo "OK: app alive, pid $PID";
+            echo "OK: menu alive, pid $PID";
             SIZE=$(adb shell wm size | tr -d '\r' | awk '{print $3}'); W=${SIZE%x*}; H=${SIZE#*x};
             echo "screen $W x $H"; echo "tapping play at $((W/2)),$((H*683/1000))";
             adb shell input tap $((W/2)) $((H*683/1000)) || true;
@@ -69,11 +88,16 @@ jobs:
             PID2=$(adb shell pidof com.instinct.tayyar | tr -d '\r'); echo "PID2=$PID2" | tee pid2.txt;
             adb exec-out screencap -p > screenshot2.png || true;
             adb logcat -d > logcat-all2.txt || true;
-            adb logcat -d -s AudioRecord AudioFlinger > logcat-tags2.txt || true;
-            echo "===== after play: audio tags ====="; tail -n 80 logcat-tags2.txt || true;
-            echo "===== after play: app log tail ====="; tail -n 150 logcat-all2.txt || true;
+            if [ -n "$PID2" ]; then adb logcat -d --pid="$PID2" > logcat-app2.txt || true; fi;
+            adb logcat -d -s AudioRecord AudioFlinger AudioPolicyManager > logcat-tags2.txt || true;
+            adb shell dumpsys media.audio_flinger > audio_flinger2.txt 2>&1 || true;
+            adb shell dumpsys audio > dumpsys-audio2.txt 2>&1 || true;
+            echo "===== audio tags after play ====="; tail -n 80 logcat-tags2.txt || true;
+            echo "===== audio_flinger2 record/input ====="; grep -inE 'record|input|source' audio_flinger2.txt | head -n 40 || true;
+            echo "===== app tags after play ====="; awk '{print $6}' logcat-app2.txt | sort | uniq -c | sort -rn | head -n 20 || true;
+            echo "===== app audio lines ====="; grep -inE 'mic|record|audio|source|restart|gate|silence|fallback|voice|sound' logcat-app2.txt | tail -n 80 || true;
             if [ -z "$PID2" ]; then echo "FAIL: process gone after tapping play"; exit 1; fi;
-            echo "OK: still alive after play, pid $PID2"
+            echo "OK: play alive, pid $PID2"
 
       # Print the captured screens as base64 so they can be read from the job log
       # without downloading the artifact.
@@ -83,38 +107,41 @@ jobs:
           for f in screenshot.png screenshot2.png; do
             ls -l "$f" || true
             if [ -f "$f" ]; then
-              echo "===== $f base64 begin ====="
+              echo "===== ${{ matrix.name }} $f base64 begin ====="
               base64 -w0 "$f" | fold -w 400
               echo
-              echo "===== $f base64 end ====="
+              echo "===== ${{ matrix.name }} $f base64 end ====="
             fi
           done
 
-      - name: Print audio and app log slices
-        if: always()
-        run: |
-          for f in logcat-tags2.txt dumpsys-audio.txt audio_policy.txt; do
-            echo "===== $f (tail) ====="
-            if [ -f "$f" ]; then tail -n 80 "$f"; else echo "missing"; fi
-          done
-
-      - name: Upload artifacts
+      - name: Upload menu frame
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hamada-smoke
+          name: hamada-menu-${{ matrix.name }}
           path: |
             screenshot.png
-            screenshot2.png
             logcat-all.txt
-            logcat-all2.txt
             logcat-app.txt
             logcat-tags.txt
-            logcat-tags2.txt
             audio_flinger.txt
             audio_policy.txt
             dumpsys-audio.txt
             launch.txt
             pid.txt
+          if-no-files-found: warn
+
+      - name: Upload play frame
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hamada-play-${{ matrix.name }}
+          path: |
+            screenshot2.png
+            logcat-all2.txt
+            logcat-app2.txt
+            logcat-tags2.txt
+            audio_flinger2.txt
+            dumpsys-audio2.txt
             pid2.txt
           if-no-files-found: warn
